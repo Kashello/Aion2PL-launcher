@@ -86,7 +86,7 @@ internal sealed partial class LauncherWindow : Form
     {
         client = updateClient ?? new UpdateClient();
         dataRoot = dataFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aion2PL");
-        Text = "Aion2PL by kashello — 0.7.0";
+        Text = $"Aion2PL by kashello — {LauncherVersion.Text}";
         using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("aion2pl.ico")!;
         using var loadedIcon = new Icon(iconStream);
         Icon = (Icon)loadedIcon.Clone();

@@ -88,3 +88,9 @@ internal static class LauncherSelfUpdate
         finally { if (File.Exists(next)) File.Delete(next); }
     }
 }
+
+/// <summary>Launcher version from the assembly (set by &lt;Version&gt; in Aion2PL.csproj), e.g. "0.8.1".</summary>
+internal static class LauncherVersion
+{
+    internal static string Text { get; } = (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0)).ToString(3);
+}
