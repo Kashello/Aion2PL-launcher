@@ -217,19 +217,29 @@ internal sealed class LauncherTooOldException(string message) : IOException(mess
 internal static class Package
 {
     internal const string ManifestName = "Aion2PL-instalacja.json";
-    internal const int SupportedFormat = 3;
+    // Format 2: fr-FR text PAK + INI. Format 3: four Engine.locres + INI.
+    // Format 4 (0.8.0+): the package lists its own files. The game changes how it loads texts between
+    // patches, so any language text PAK, Engine.locres culture and the INI may be replaced; every PAK
+    // still needs the hash of the Steam original it replaces.
+    internal const int SupportedFormat = 4;
     static readonly string[] ResourcePaths = new[] { "en", "en-US", "fr", "fr-FR" }
         .Select(code => $"Engine/Content/Localization/Engine/Platforms/Windows/{code}/Engine.locres").ToArray();
+    static readonly Regex TextPak = new(@"\AAion2/Content/Paks/L10N/Text/[a-z]{2}-[A-Z]{2}/pakchunk\d{1,9}-Windows_0_P\.pak\z", RegexOptions.IgnoreCase);
+    static readonly Regex EngineResource = new(@"\AEngine/Content/Localization/Engine/Platforms/Windows/[a-z]{2}(-[A-Z]{2})?/Engine\.locres\z", RegexOptions.IgnoreCase);
+    internal static bool IsTextPak(string name) => TextPak.IsMatch(name);
     internal static bool Allowed(string name) =>
-        name.Equals(GameInstallation.FrPakPath, StringComparison.OrdinalIgnoreCase) || name.Equals(GameInstallation.ConfigPath, StringComparison.OrdinalIgnoreCase)
-        || ResourcePaths.Contains(name, StringComparer.OrdinalIgnoreCase);
+        name.Equals(GameInstallation.ConfigPath, StringComparison.OrdinalIgnoreCase) || TextPak.IsMatch(name) || EngineResource.IsMatch(name);
     static bool LayoutMatches(int format, Dictionary<string, byte[]> files) =>
-        files.ContainsKey(GameInstallation.ConfigPath) && (format == 2
-            ? files.Count == 2 && files.ContainsKey(GameInstallation.FrPakPath)
-            : format == 3 && files.Count == ResourcePaths.Length + 1 && ResourcePaths.All(files.ContainsKey));
+        files.ContainsKey(GameInstallation.ConfigPath) && format switch
+        {
+            2 => files.Count == 2 && files.ContainsKey(GameInstallation.FrPakPath),
+            3 => files.Count == ResourcePaths.Length + 1 && ResourcePaths.All(files.ContainsKey),
+            4 => files.Count >= 2 && files.Count <= 16 && files.Keys.All(Allowed),
+            _ => false,
+        };
     internal static bool FilesMatch(GameInstallation game, Dictionary<string, byte[]> files)
     {
-        if (game.Updating || !(LayoutMatches(2, files) || LayoutMatches(3, files))) return false;
+        if (game.Updating || !(LayoutMatches(2, files) || LayoutMatches(3, files) || LayoutMatches(4, files))) return false;
         foreach (var (name, bytes) in files)
         {
             if (!Allowed(SafeName(name))) throw new InvalidDataException("Nieprawidłowa ścieżka lokalizacji.");
@@ -324,7 +334,9 @@ internal static class Package
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentNullException)
         { throw new InvalidDataException("Uszkodzony opis instalacji w paczce.", e); }
-        if (files.ContainsKey(GameInstallation.FrPakPath) && !files.Originals.ContainsKey(GameInstallation.FrPakPath)) throw new InvalidDataException("Opis paczki nie podaje sumy oryginalnego PAK fr-FR.");
+        foreach (var name in files.Keys.Where(IsTextPak))
+            if (!files.Originals.ContainsKey(name))
+                throw new InvalidDataException("Opis paczki nie podaje sumy oryginalnego " + Path.GetFileName(name) + ".");
         return files;
     }
 }

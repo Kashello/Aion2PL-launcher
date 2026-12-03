@@ -49,6 +49,15 @@ internal static class UpdateTests
             [GameInstallation.ConfigPath] = new { sha256 = Sha(ini) },
         }
     });
+    // Format 4: the package lists its own files; text PAKs carry the hash of the Steam original.
+    static byte[] Generic(string build, byte[] ini, params (string Name, byte[] Data, string? OriginalSha)[] files)
+    {
+        var described = new Dictionary<string, object> { [GameInstallation.ConfigPath] = new { sha256 = Sha(ini) } };
+        foreach (var (name, data, original) in files)
+            described[name] = original is null ? new { sha256 = Sha(data) } : new { sha256 = Sha(data), original_sha256 = original };
+        var manifest = JsonSerializer.SerializeToUtf8Bytes(new { format = 4, method = "pak-en-short", version = "15.10.2026", steam_buildid = build, files = described });
+        return Zip([.. files.Select(f => (f.Name, f.Data)), (GameInstallation.ConfigPath, ini), (Package.ManifestName, manifest)]);
+    }
     static byte[] PackageZip(string build, byte[] frPak, byte[] original, byte[]? ini = null, params (string Name, byte[] Data)[] extra)
     {
         ini ??= PolishIni;
@@ -192,10 +201,21 @@ internal static class UpdateTests
             await RejectZip(Zip((GameInstallation.FrPakPath, Pak(1)), (GameInstallation.ConfigPath, PolishIni), (Package.ManifestName, Description("25926599", Pak(1), PolishIni, Sha(steamFr), Sha(Pak(2))))), "Suma pliku niezgodna z opisem odrzuca paczkę");
 
             File.WriteAllBytes(badZip, Zip((GameInstallation.FrPakPath, Pak(1)), (GameInstallation.ConfigPath, PolishIni),
-                (Package.ManifestName, JsonSerializer.SerializeToUtf8Bytes(new { format = 4, steam_buildid = "25926599", files = new { } }))));
+                (Package.ManifestName, JsonSerializer.SerializeToUtf8Bytes(new { format = Package.SupportedFormat + 1, steam_buildid = "25926599", files = new { } }))));
             bool tooOld = false;
             try { Package.Read(badZip); } catch (LauncherTooOldException) { tooOld = true; }
             Check(tooOld, "Paczka w nowszym formacie prosi o aktualizację launchera");
+            var englishOriginal = Encoding.UTF8.GetBytes("english pak");
+            File.WriteAllBytes(badZip, Generic("25926599", PolishIni, (GameInstallation.PakPath, Pak(4), Sha(englishOriginal))));
+            var generic = Package.Read(badZip);
+            Check(generic.Count == 2 && generic.Originals[GameInstallation.PakPath] == Sha(englishOriginal), "Format 4: PAK en-US i INI z sumą oryginału");
+            await RejectZip(Generic("25926599", PolishIni, (GameInstallation.PakPath, Pak(4), null)), "Format 4: PAK bez sumy oryginału odrzucony");
+            await RejectZip(Generic("25926599", PolishIni, ("Aion2/Content/Paks/pakchunk0-Windows.pak", Pak(4), Sha(englishOriginal))), "Format 4: PAK spoza tekstów językowych odrzucony");
+            await RejectZip(Generic("25926599", PolishIni, ("Aion2/Content/Paks/L10N/Text/en-US/pakchunk502000-Windows_0_P.sig", [1], null)), "Format 4: plik .sig odrzucony");
+            await RejectZip(Generic("25926599", PolishIni, ("Engine/Binaries/Win64/evil.dll", [1], null)), "Format 4: pliki silnika poza lokalizacją odrzucone");
+            File.WriteAllBytes(badZip, Generic("25926599", PolishIni,
+                ("Engine/Content/Localization/Engine/Platforms/Windows/tr-TR/Engine.locres", [7], null), (GameInstallation.FrPakPath, Pak(5), Sha(englishOriginal))));
+            Check(Package.Read(badZip).Count == 3, "Format 4: dowolna kultura Engine.locres i PAK fr-FR");
             var root = Path.Combine(scratch, "Steam/steamapps/common/AION2");
             Directory.CreateDirectory(Path.Combine(root, "Aion2/Content/Paks"));
             var manifest = Path.GetFullPath(Path.Combine(root, "../../appmanifest_3393110.acf"));
@@ -216,22 +236,47 @@ internal static class UpdateTests
             var package = Files(zipBytes);
             bool Untouched() => File.ReadAllText(sig) == "steam signature" && File.ReadAllText(en) == "english pak" && !File.Exists(dat);
 
+            {
+                var genericZip = Generic("25926599", PolishIni, (GameInstallation.PakPath, Pak(4), Sha(englishOriginal)));
+                var install4 = new Installer(root, Path.Combine(scratch, "user-data-format4"), _ => { }, () => { });
+                install4.Install(Meta(genericZip), Files(genericZip));
+                Check(File.ReadAllBytes(en).SequenceEqual(Pak(4)) && File.ReadAllBytes(fr).SequenceEqual(steamFr) && File.ReadAllBytes(ini).SequenceEqual(PolishIni),
+                    "Format 4: instalacja podmienia PAK en-US i INI, PAK fr-FR bez zmian");
+                install4.Restore();
+                Check(File.ReadAllText(en) == "english pak" && File.ReadAllBytes(ini).SequenceEqual(userIni) && install4.State() is null,
+                    "Format 4: cofnięcie przywraca angielski PAK i INI");
+            }
             var install = new Installer(root, Path.Combine(scratch, "user-data"), _ => { }, () => { });
             if (releaseZip is not null)
             {
                 var playerFiles = Package.Read(releaseZip);
-                if (playerFiles.Count != 5 || playerFiles.Version is null) throw new InvalidDataException("Oczekiwano wydania LocRes.");
+                if (playerFiles.Count < 2 || playerFiles.Version is null) throw new InvalidDataException("Oczekiwano wydania z opisem i wersją.");
                 var playerRelease = Meta(File.ReadAllBytes(releaseZip), playerFiles.Build) with { Version = playerFiles.Version };
                 install.Install(meta, package);
                 WriteBuild(playerFiles.Build);
-                File.WriteAllText(fr, "FR after Steam patch");
+                // After the Steam patch the game holds the new build's originals. A PAK release needs the real
+                // Steam file, which the package builder keeps in builds/originals/<build>/ next to the ZIP.
+                var steamOriginals = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (name, sha) in playerFiles.Originals)
+                {
+                    var stored = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(releaseZip))!, "originals", playerFiles.Build, Path.GetFileName(name));
+                    if (!File.Exists(stored) || Sha(File.ReadAllBytes(stored)) != sha)
+                        throw new InvalidDataException("Brak oryginału Steam do testu wydania: " + stored);
+                    steamOriginals[name] = File.ReadAllBytes(stored);
+                }
+                if (!steamOriginals.ContainsKey(GameInstallation.FrPakPath)) steamOriginals[GameInstallation.FrPakPath] = Encoding.UTF8.GetBytes("FR after Steam patch");
+                var before = steamOriginals.ToDictionary(p => p.Key, p => File.Exists(Path.Combine(root, p.Key)) ? File.ReadAllBytes(Path.Combine(root, p.Key)) : null);
+                foreach (var (name, bytes) in steamOriginals) File.WriteAllBytes(Path.Combine(root, name), bytes);
                 install.Install(playerRelease, playerFiles);
-                Check(Package.IsInstalled(GameInstallation.Read(root), playerFiles), "ZIP wydania: zgodność wszystkich pięciu plików po migracji i instalacji");
+                Check(Package.IsInstalled(GameInstallation.Read(root), playerFiles), "ZIP wydania: zgodność wszystkich plików po migracji i instalacji");
                 install.Restore();
-                Check(File.ReadAllBytes(ini).SequenceEqual(userIni) && File.ReadAllText(fr) == "FR after Steam patch" &&
+                Check(File.ReadAllBytes(ini).SequenceEqual(userIni) &&
+                      steamOriginals.All(p => File.ReadAllBytes(Path.Combine(root, p.Key)).SequenceEqual(p.Value)) &&
                       playerFiles.Keys.Where(n => n.StartsWith("Engine/")).All(n => !File.Exists(Path.Combine(root, n))),
-                      "ZIP wydania: cofnięcie przywraca INI, usuwa zasoby i zachowuje PAK nowego buildu");
+                      "ZIP wydania: cofnięcie przywraca INI i oryginały PAK nowego buildu, usuwa zasoby");
                 WriteBuild("25926599");
+                foreach (var (name, bytes) in before)
+                    if (bytes is null) File.Delete(Path.Combine(root, name)); else File.WriteAllBytes(Path.Combine(root, name), bytes);
                 File.WriteAllBytes(fr, steamFr);
             }
             await Reject(() => { install.Install(meta with { SteamBuildId = "999" }, package); return Task.CompletedTask; }, "Inny build blokuje instalację");

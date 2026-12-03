@@ -15,7 +15,7 @@ Na stronie wydania plik znajduje się w sekcji **Assets**. Launcher działa w sy
 3. Sprawdzić informację o zgodności wersji gry i spolszczenia, a następnie wybrać **Zainstaluj spolszczenie**.
 4. Po zakończeniu uruchomić grę i w ustawieniach wybrać język tekstu **Polski**.
 
-Dla Steam build 26728906 launcher 0.7.0 instaluje polskie zasoby tekstowe Engine.locres i ustawienia języka. W ustawieniach tekstu „Polski” zajmuje miejsce angielskiego. Na ekranie startowym może pozostać „Click the screen”. Działanie tłumaczenia sprawdzisz w dzienniku zadań. Launcher obsługuje również wcześniejsze paczki dla slotu francuskiego.
+Metoda instalacji zmienia się z patchami gry i jest zapisana w paczce. Dla Steam build 27056241 paczka podmienia tabelę tekstów we francuskim archiwum językowym, a „Polski” zajmuje miejsce francuskiego. Buildy 26728906 i 26909920 używały zasobów Engine.locres. Launcher 0.8.0 instaluje paczki formatów 2, 3 i 4 (format 4 sam opisuje listę plików, np. dla slotu angielskiego) i przed podmianą każdego archiwum sprawdza, czy jest oryginałem Steam.
 
 Starsza metoda (plik `L10NString.dat` w folderze `en-US` i wyłączony angielski PAK) po tym patchu pokazuje w grze „???”. Launcher 0.6.0 wykrywa jej pozostałości. Proponuje usunięcie luźnego DAT-a (kopia zostaje w historii launchera) i przywraca angielski PAK ze swojej kopii. Gdy kopii nie ma, poprosi o sprawdzenie spójności plików w Steam przed instalacją.
 
