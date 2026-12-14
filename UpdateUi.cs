@@ -27,6 +27,7 @@ internal sealed partial class LauncherWindow
     static readonly Color Bad = Color.FromArgb(253, 164, 175);
     static readonly Color Waiting = Color.FromArgb(252, 211, 77);
     string serverMessage = "Sprawdzam dostępność wydania...";
+    string? launcherUpdate;
 
     void ConfigureUpdates(bool checkNetwork)
     {
@@ -50,7 +51,7 @@ internal sealed partial class LauncherWindow
         var files = Package.Read(zip);
         if (files.Version is null) throw new InvalidDataException("Opis paczki nie podaje wersji wydania.");
         var bytes = File.ReadAllBytes(zip);
-        var local = new Release("aion2pl", files.Version, files.Build, "https://localhost/aion2pl-local-package", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), bytes.Length);
+        var local = new Release("aion2pl", files.Version, files.Build, "https://localhost/aion2pl-local-package", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), bytes.Length, files.Revision);
         local.Validate();
         var cache = Path.Combine(dataRoot, "packages");
         Directory.CreateDirectory(cache);
@@ -62,7 +63,7 @@ internal sealed partial class LauncherWindow
         noPublishedRelease = false;
         serverMessage = "Tryb testu lokalnej paczki.";
         Text += " — TEST LOKALNEJ PACZKI";
-        Log($"Tryb testu lokalnej paczki {Path.GetFileName(zip)}: wersja {files.Version}, build {files.Build}. Bez połączenia z kashello.pl i GitHubem.");
+        Log($"Tryb testu lokalnej paczki {Path.GetFileName(zip)}: wersja {Release.Label(files.Version, files.Revision)}, build {files.Build}. Bez połączenia z kashello.pl i GitHubem.");
         ShowDetails();
         RefreshGame();
     }
@@ -133,7 +134,7 @@ internal sealed partial class LauncherWindow
         bool manualMatch = false;
         try { manualMatch = compatible && installed is null && manualFiles is not null && Package.FilesMatch(game!, manualFiles); }
         catch (Exception e) when (Expected(e)) { Log(e.Message); }
-        versions.Text = $"Zainstalowano: {installed?.Version ?? (manualMatch ? release!.Version + " (ręcznie)" : busy && manualFiles is null && compatible ? "trwa weryfikacja" : "—")}    •    Dostępne: {release?.Version ?? "—"}";
+        versions.Text = $"Zainstalowano: {(installed is not null ? Release.Label(installed.Version, installed.Revision) : manualMatch ? release!.Label() + " (ręcznie)" : busy && manualFiles is null && compatible ? "trwa weryfikacja" : "—")}    •    Dostępne: {release?.Label() ?? "—"}";
         bool intact = false;
         try { intact = installed is not null ? installer?.Intact(installed) == true : manualMatch; }
         catch (Exception e) when (Expected(e)) { Log(e.Message); }
@@ -144,9 +145,9 @@ internal sealed partial class LauncherWindow
             _ when release is null => serverMessage,
             _ when release.SteamBuildId != game.Build => $"Czekamy na spolszczenie do buildu {game.Build}.\nDostępna paczka pasuje do buildu {release.SteamBuildId}.",
             _ when manualMatch && intact => "Spolszczenie jest już zainstalowane ręcznie i zgodne.\nW grze wybierz język Polski.",
-            _ when installed is not null && Release.Date(release.Version) < Release.Date(installed.Version) => "Masz nowsze wydanie niż obecnie dostępne na stronie.",
-            _ when installed is not null && !release.IsNewerThan(installed.Version) && intact => "Spolszczenie jest aktualne.\nW grze wybierz język Polski.",
-            _ when installed is not null && release.IsNewerThan(installed.Version) => $"Nowe wydanie {release.Version} jest gotowe do pobrania.",
+            _ when installed is not null && release.CompareTo(installed) < 0 => "Masz nowsze wydanie niż obecnie dostępne na stronie.",
+            _ when installed is not null && !release.IsNewerThan(installed) && intact => "Spolszczenie jest aktualne.\nW grze wybierz język Polski.",
+            _ when installed is not null && release.IsNewerThan(installed) => $"Nowe wydanie {release.Label()} jest gotowe do pobrania.",
             _ when installed is not null && !intact => "Steam przywrócił oryginalne pliki.\nZainstaluj zgodne spolszczenie ponownie.",
             _ => "Zgodne spolszczenie jest gotowe do instalacji.\nZamknij grę przed rozpoczęciem."
         };
@@ -159,15 +160,16 @@ internal sealed partial class LauncherWindow
         if (busy && installed is null && release is not null && compatible && manualFiles is null)
             status.Text = "Sprawdzam istniejące spolszczenie...\nPorównuję pliki z paczką dla Twojego buildu.";
         status.ForeColor = !pending && intact && compatible ? Good : game is { Updating: false } && !compatible && (release is not null || noPublishedRelease) ? Bad : Waiting;
-        install.Text = intact && compatible && (installed is null || release?.Version == installed.Version) ? "Spolszczenie już zainstalowane" : installed is null ? "Zainstaluj spolszczenie" : "Zainstaluj / aktualizuj spolszczenie";
+        install.Text = intact && compatible && (installed is null || release?.CompareTo(installed) == 0) ? "Spolszczenie już zainstalowane" : installed is null ? "Zainstaluj spolszczenie" : "Zainstaluj / aktualizuj spolszczenie";
         install.Enabled = !busy && !pending && game is { Updating: false } && release is not null && release.SteamBuildId == game.Build &&
-            (installed is null ? !intact : Release.Date(release.Version) >= Release.Date(installed.Version) && (release.IsNewerThan(installed.Version) || !intact));
+            (installed is null ? !intact : release.CompareTo(installed) >= 0 && (release.IsNewerThan(installed) || !intact));
         bool needsOriginal = false, hasManualCopy = false;
         try { needsOriginal = installer?.NeedsSteamVerification() == true; hasManualCopy = needsOriginal && installer!.ManualBackups().Count > 0; }
         catch (Exception e) when (Expected(e)) { Log(e.Message); needsOriginal = true; }
         restore.Text = pending ? "Cofnij przerwaną operację" : needsOriginal ? hasManualCopy ? "Przywróć z kopii PAK" : "Przywróć oryginał przez Steam" : "Przywróć oryginał";
         restore.Enabled = !busy && installer is not null && (installed is not null || pending || manualMatch);
         choose.Enabled = refresh.Enabled = checkLauncher.Enabled = !busy;
+        if (launcherUpdate is not null) { status.Text = launcherUpdate; status.ForeColor = Waiting; }
     }
     internal async Task CheckLauncherManually()
     {
@@ -187,15 +189,31 @@ internal sealed partial class LauncherWindow
             {
                 MessageBox.Show(this, "Launcher jest aktualny.", "Aion2PL", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
-            else if (await LauncherSelfUpdate.Prepare(latest, client, Log, lifetime.Token))
-            {
-                busy = false;
-                Close();
-                return;
-            }
+            else if (await UpdateLauncher(latest)) return;
         }
         catch (Exception e) when (Expected(e) || e is System.ComponentModel.Win32Exception or KeyNotFoundException) { Failure(e); }
         finally { busy = false; if (!IsDisposed) RenderStatus(); }
+    }
+    /// <summary>Downloads a newer launcher with progress shown in the status box, then hands over to the update helper,
+    /// which keeps its own "update in progress" window open until the new version starts. False when already current.</summary>
+    async Task<bool> UpdateLauncher(LauncherRelease latest)
+    {
+        if (!latest.IsNewer()) return false;
+        var heading = $"Aktualizuję launcher do wersji {latest.Version}...";
+        try
+        {
+            launcherUpdate = heading + "\nPobieranie: 0%";
+            RenderStatus();
+            var progress = new Progress<int>(value => { launcherUpdate = $"{heading}\nPobieranie: {value}%"; if (!IsDisposed) RenderStatus(); });
+            if (!await LauncherSelfUpdate.Prepare(latest, client, Log, lifetime.Token, progress)) return false;
+            launcherUpdate = heading + "\nNowa wersja pobrana — za chwilę uruchomi się ponownie.";
+            RenderStatus();
+            await Task.Delay(1200);
+            busy = false;
+            Close();
+            return true;
+        }
+        finally { launcherUpdate = null; }
     }
     internal async Task CheckUpdates()
     {
@@ -214,12 +232,7 @@ internal sealed partial class LauncherWindow
             try
             {
                 var launcher = await client.LatestLauncher(lifetime.Token);
-                if (launcher is not null && await LauncherSelfUpdate.Prepare(launcher, client, Log, lifetime.Token))
-                {
-                    busy = false;
-                    Close();
-                    return;
-                }
+                if (launcher is not null && await UpdateLauncher(launcher)) return;
             }
             catch (Exception e) when (Expected(e) || e is System.ComponentModel.Win32Exception or KeyNotFoundException) { Log("Nie udało się sprawdzić aktualizacji launchera: " + e.Message); }
             var result = await client.Latest(Log, lifetime.Token);

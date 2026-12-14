@@ -15,16 +15,14 @@ Na stronie wydania plik znajduje się w sekcji **Assets**. Launcher działa w sy
 3. Sprawdzić informację o zgodności wersji gry i spolszczenia, a następnie wybrać **Zainstaluj spolszczenie**.
 4. Po zakończeniu uruchomić grę i w ustawieniach wybrać język tekstu **Polski**.
 
-Metoda instalacji zmienia się z patchami gry i jest zapisana w paczce. Dla Steam build 27056241 paczka podmienia tabelę tekstów we francuskim archiwum językowym, a „Polski” zajmuje miejsce francuskiego. Buildy 26728906 i 26909920 używały zasobów Engine.locres. Launcher 0.8.0 instaluje paczki formatów 2, 3 i 4 (format 4 sam opisuje listę plików, np. dla slotu angielskiego) i przed podmianą każdego archiwum sprawdza, czy jest oryginałem Steam.
-
-Starsza metoda (plik `L10NString.dat` w folderze `en-US` i wyłączony angielski PAK) po tym patchu pokazuje w grze „???”. Launcher 0.6.0 wykrywa jej pozostałości. Proponuje usunięcie luźnego DAT-a (kopia zostaje w historii launchera) i przywraca angielski PAK ze swojej kopii. Gdy kopii nie ma, poprosi o sprawdzenie spójności plików w Steam przed instalacją.
+**Ryzyko blokady konta.** Aion2PL to nieoficjalne spolszczenie, które zmienia pliki językowe gry. Korzystasz z niego na własną odpowiedzialność. Launcher sprawdza zgodność paczki z wersją gry w Steam. Zgodność wersji nie wyklucza ryzyka blokady konta.
 
 ### Najczęstsze pytania
 
 - **Gdzie jest polski?** W ustawieniach gry na liście języka tekstu wybierz **Polski**.
 - **Niektóre okna lub banery są po francusku.** To znane. Te teksty pochodzą z innych plików silnika gry, których spolszczenie nie zmienia.
-- **Po aktualizacji gry spolszczenie zniknęło.** Steam przywrócił oryginalny plik. Launcher pokaże to w stanie instalacji. Poczekaj na paczkę zgodną z nowym buildem gry i zainstaluj ją ponownie.
-- **Launcher nie chce instalować („nie jest oryginałem Steam”).** Plik francuski w grze został wcześniej zmieniony (np. ręcznie lub innym spolszczeniem). Sprawdź spójność plików gry w Steam i spróbuj ponownie.
+- **Po aktualizacji gry spolszczenie zniknęło.** Aktualizacja mogła przywrócić oryginalne pliki. Launcher pokaże to w stanie instalacji. Poczekaj na paczkę zgodną z nowym buildem gry i zainstaluj ją ponownie.
+- **Launcher nie chce instalować („nie jest oryginałem Steam”).** Plik językowy w grze mógł zostać zmieniony (np. ręcznie lub innym spolszczeniem). Sprawdź spójność plików gry w Steam i spróbuj ponownie.
 
 ## Aktualizacje
 
@@ -36,7 +34,7 @@ Przycisk **Sprawdź launcher** pozwala w dowolnej chwili sprawdzić jego aktuali
 
 ## Przywracanie oryginału (cofnięcie spolszczenia)
 
-Po zamknięciu gry wybrać w launcherze **Przywróć oryginał** i postępować zgodnie z wyświetlanymi komunikatami. Potem w grze wybrać z powrotem dowolny język. Launcher przywraca oryginalny francuski PAK z kopii i poprzedni `UserGame.ini`. Jeśli potrzebnych plików nie uda się odtworzyć z kopii (np. spolszczenie wgrano ręcznie), launcher wskaże weryfikację plików gry przez Steam.
+Po zamknięciu gry wybrać w launcherze **Przywróć oryginał** i postępować zgodnie z wyświetlanymi komunikatami. Potem w grze wybrać z powrotem dowolny język. Launcher korzysta z kopii plików zapisanych przed instalacją. Jeśli potrzebnych plików nie uda się odtworzyć z kopii (np. spolszczenie wgrano ręcznie), launcher wskaże weryfikację plików gry przez Steam.
 
 ## Zgłaszanie błędów
 

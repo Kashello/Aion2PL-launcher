@@ -8,13 +8,33 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        ApplicationConfiguration.Initialize();
         if (args.Length > 0 && args[0] == "--apply-launcher-update")
         {
-            try { LauncherSelfUpdate.Apply(args); }
-            catch (Exception e) { MessageBox.Show("Nie udało się zaktualizować launchera. Poprzedni plik zachowano.\n" + e.Message, "Aion2PL", MessageBoxButtons.OK, MessageBoxIcon.Warning); Environment.ExitCode = 1; }
+            Exception? failure = null;
+            using (var progress = new LauncherUpdateWindow())
+            {
+                progress.Shown += async (_, _) =>
+                {
+                    try { await Task.Run(() => LauncherSelfUpdate.Apply(args)); }
+                    catch (Exception e) { failure = e; }
+                    progress.Close();
+                };
+                Application.Run(progress);
+            }
+            if (failure is not null) { MessageBox.Show("Nie udało się zaktualizować launchera. Poprzedni plik zachowano.\n" + failure.Message, "Aion2PL", MessageBoxButtons.OK, MessageBoxIcon.Warning); Environment.ExitCode = 1; }
             return;
         }
-        ApplicationConfiguration.Initialize();
+        if (args is ["--preview-launcher-update", var updatePreview])
+        {
+            using var progress = new LauncherUpdateWindow();
+            progress.Show();
+            Application.DoEvents();
+            using var bitmap = new Bitmap(progress.Width, progress.Height);
+            progress.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+            bitmap.Save(updatePreview);
+            return;
+        }
         using var fonts = AppFonts.Shared;
         if (args is ["--self-test", var output]) { try { SelfTest.Run(output); UpdateTests.Run(output).GetAwaiter().GetResult(); } catch (Exception e) { File.WriteAllText(output + ".error.txt", e.ToString()); Environment.ExitCode = 1; } return; }
         if (args is ["--self-test", var reportPath, var releaseZip])
@@ -176,17 +196,18 @@ internal sealed partial class LauncherWindow : Form
         footer.Controls.Add(links);
         var notice = new LinkLabel
         {
-            Text = "Używasz na własną odpowiedzialność — przeczytaj informację",
+            Text = "Ryzyko blokady konta i przywracanie oryginału",
             AutoSize = true, Margin = new Padding(0, 8, 0, 0),
             LinkColor = ColorTranslator.FromHtml("#FCD34D"),
             ActiveLinkColor = Color.White, VisitedLinkColor = ColorTranslator.FromHtml("#FCD34D")
         };
         notice.LinkClicked += (_, _) => MessageBox.Show(this,
-            "Używasz na własną odpowiedzialność — nie mogę zagwarantować braku bana. " +
-            "Launcher instaluje zasoby językowe pasujące do buildu gry i dodaje nazwę „Polski” w ustawieniach. " +
-            "W bieżącym wydaniu polskie napisy są w plikach Engine.locres.\n\n" +
-            "Od premiery sam używam spolszczenia i dotychczas nie otrzymałem blokady konta. " +
-            "To moje doświadczenie, a nie gwarancja, że blokada nie wystąpi w przyszłości lub u innych graczy.\n\n— kashello",
+            "Aion2PL to nieoficjalne spolszczenie AION 2. Zmienia pliki językowe gry. " +
+            "Korzystasz z niego na własną odpowiedzialność. Istnieje ryzyko blokady konta.\n\n" +
+            "Launcher sprawdza, czy paczka pasuje do wersji gry w Steam. " +
+            "Po aktualizacji gry może być potrzebne nowe wydanie spolszczenia.\n\n" +
+            "Aby cofnąć zmiany, zamknij grę i wybierz „Przywróć oryginał”. " +
+            "Jeśli brakuje kopii, sprawdź spójność plików gry w Steam.\n\n— kashello",
             "Aion2PL — ważna informacja", MessageBoxButtons.OK, MessageBoxIcon.Information);
         footer.Controls.Add(notice);
         right.Controls.Add(footer, 0, 8);

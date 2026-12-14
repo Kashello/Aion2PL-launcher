@@ -40,15 +40,23 @@ internal static class UpdateTests
             foreach (var file in files) { using var s = z.CreateEntry(file.Name).Open(); s.Write(file.Data); }
         return output.ToArray();
     }
-    static byte[] Description(string build, byte[] frPak, byte[] ini, string? originalSha, string? frSha = null) => JsonSerializer.SerializeToUtf8Bytes(new
+    static byte[] Description(string build, byte[] frPak, byte[] ini, string? originalSha, string? frSha = null, object? revision = null)
     {
-        format = 2, version = "15.10.2026", steam_buildid = build,
-        files = new Dictionary<string, object>
+        var manifest = new Dictionary<string, object>
         {
-            [GameInstallation.FrPakPath] = originalSha is null ? new { sha256 = frSha ?? Sha(frPak) } : new { sha256 = frSha ?? Sha(frPak), original_sha256 = originalSha },
-            [GameInstallation.ConfigPath] = new { sha256 = Sha(ini) },
-        }
-    });
+            ["format"] = 2, ["version"] = "15.10.2026", ["steam_buildid"] = build,
+            ["files"] = new Dictionary<string, object>
+            {
+                [GameInstallation.FrPakPath] = originalSha is null ? new { sha256 = frSha ?? Sha(frPak) } : new { sha256 = frSha ?? Sha(frPak), original_sha256 = originalSha },
+                [GameInstallation.ConfigPath] = new { sha256 = Sha(ini) },
+            },
+        };
+        if (revision is not null) manifest["revision"] = revision;
+        return JsonSerializer.SerializeToUtf8Bytes(manifest);
+    }
+    // A package whose manifest carries a release number of the day (0.8.2+).
+    static byte[] RevisionZip(string build, byte[] frPak, byte[] original, object revision) =>
+        Zip([(GameInstallation.FrPakPath, frPak), (GameInstallation.ConfigPath, PolishIni), (Package.ManifestName, Description(build, frPak, PolishIni, Sha(original), revision: revision)), ("INSTRUKCJA.txt", [65])]);
     // Format 4: the package lists its own files; text PAKs carry the hash of the Steam original.
     static byte[] Generic(string build, byte[] ini, params (string Name, byte[] Data, string? OriginalSha)[] files)
     {
@@ -144,6 +152,14 @@ internal static class UpdateTests
             var meta = Meta(zipBytes);
             Check((meta with { Version = "09.11.2026" }).IsNewerThan("15.10.2026"), "Data: listopad nowszy od października");
             Check(!meta.IsNewerThan("15.10.2026") && !meta.IsNewerThan("16.10.2026"), "Równa lub starsza data nie jest aktualizacją");
+            Check((meta with { Revision = 2 }).IsNewerThan("15.10.2026") && !(meta with { Revision = 2 }).IsNewerThan("15.10.2026", 2) && !meta.IsNewerThan("15.10.2026", 2),
+                "Numer wydania: drugie wydanie tego samego dnia jest nowsze, pierwsze nie jest nowsze od drugiego");
+            Check(!(meta with { Revision = 5 }).IsNewerThan("16.10.2026"), "Numer wydania nie wygrywa z późniejszą datą");
+            Check((meta with { Revision = 2 }).Label() == "15.10.2026 · wydanie 2" && meta.Label() == "15.10.2026", "Opis wersji z numerem wydania");
+            await Reject(() => { (meta with { Revision = 0 }).Validate(); return Task.CompletedTask; }, "Numer wydania 0 odrzucony");
+            await Reject(() => { (meta with { Revision = 100 }).Validate(); return Task.CompletedTask; }, "Numer wydania 100 odrzucony");
+            Check(JsonSerializer.Deserialize<Release>(JsonSerializer.SerializeToUtf8Bytes(new { product = "aion2pl", version = "15.10.2026", steam_buildid = "1",
+                download_url = "https://kashello.pl/x", sha256 = new string('a', 64), size_bytes = 10 }), UpdateClient.Json)!.Revision == 1, "Strona bez pola revision: wydanie 1");
             var okHandler = new Fake(_ => Json(HttpStatusCode.OK, meta));
             using (var client = new UpdateClient(okHandler))
             {
@@ -184,6 +200,8 @@ internal static class UpdateTests
             }
             var badZip = Path.Combine(scratch, "bad.zip");
             async Task RejectZip(byte[] bytes, string name) { File.WriteAllBytes(badZip, bytes); await Reject(() => { Package.Read(badZip); return Task.CompletedTask; }, name); }
+            await RejectZip(RevisionZip("25926599", Pak(1), Pak(0), "2"), "Numer wydania jako tekst odrzucony");
+            await RejectZip(RevisionZip("25926599", Pak(1), Pak(0), 0), "Numer wydania 0 w opisie paczki odrzucony");
             File.WriteAllText(badZip, "not a zip");
             await Reject(() => { Package.Read(badZip); return Task.CompletedTask; }, "Uszkodzony ZIP");
             var crcZip = PackageZip("25926599", Pak(1), steamFr);
@@ -251,7 +269,7 @@ internal static class UpdateTests
             {
                 var playerFiles = Package.Read(releaseZip);
                 if (playerFiles.Count < 2 || playerFiles.Version is null) throw new InvalidDataException("Oczekiwano wydania z opisem i wersją.");
-                var playerRelease = Meta(File.ReadAllBytes(releaseZip), playerFiles.Build) with { Version = playerFiles.Version };
+                var playerRelease = Meta(File.ReadAllBytes(releaseZip), playerFiles.Build) with { Version = playerFiles.Version, Revision = playerFiles.Revision };
                 install.Install(meta, package);
                 WriteBuild(playerFiles.Build);
                 // After the Steam patch the game holds the new build's originals. A PAK release needs the real
@@ -323,6 +341,12 @@ internal static class UpdateTests
             install.Install(newer, Files(newerZip));
             Check(install.State()!.Version == "09.11.2026" && File.ReadAllBytes(fr).SequenceEqual(Pak(2)), "Instalacja nowszej daty przez granicę miesiąca");
             await Reject(() => { install.Install(meta, package); return Task.CompletedTask; }, "Starsze wydanie nie nadpisuje nowszego");
+            var sameDayZip = RevisionZip("25926599", Pak(3), steamFr, 2);
+            var sameDay = Meta(sameDayZip) with { Version = "09.11.2026", Revision = 2 };
+            await Reject(() => { install.Install(sameDay with { Revision = 3 }, Files(sameDayZip)); return Task.CompletedTask; }, "Numer wydania w paczce musi zgadzać się ze stroną");
+            install.Install(sameDay, Files(sameDayZip));
+            Check(install.State()!.Revision == 2 && File.ReadAllBytes(fr).SequenceEqual(Pak(3)), "Drugie wydanie tego samego dnia instaluje się jako aktualizacja");
+            await Reject(() => { install.Install(newer, Files(newerZip)); return Task.CompletedTask; }, "Pierwsze wydanie dnia nie nadpisuje drugiego");
             install.Restore();
             Check(File.ReadAllBytes(fr).SequenceEqual(steamFr) && File.ReadAllBytes(ini).SequenceEqual(userIni), "Po aktualizacji wydania cofnięcie daje oryginał sprzed pierwszej instalacji");
 

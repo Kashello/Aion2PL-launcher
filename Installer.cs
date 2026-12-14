@@ -7,7 +7,7 @@ namespace Aion2PL;
 
 internal record InstalledFile(string Path, string Sha256, string? OriginalBackup, string? OriginalSha256, bool OriginalWasTranslation = false);
 internal record PakBackup(string Path, string Sha256, string Build);
-internal record InstallState(string Root, string Version, string Build, string PackageSha256, List<InstalledFile> Files, PakBackup? Pak);
+internal record InstallState(string Root, string Version, string Build, string PackageSha256, List<InstalledFile> Files, PakBackup? Pak, int Revision = 1);
 internal record FileChange(string Path, string? BeforeSha256, string? AfterSha256, string? Backup);
 internal record Journal(string Build, InstallState? PriorState, List<FileChange> Files);
 
@@ -141,6 +141,7 @@ internal sealed class Installer
         if (!state.Root.Equals(root, StringComparison.OrdinalIgnoreCase) || state.Files is null || state.Files.Count == 0)
             throw new InvalidDataException("Zapis instalacji należy do innej gry.");
         Release.Date(state.Version);
+        if (state.Revision < 1 || state.Revision > Release.MaxRevision) throw new InvalidDataException("Uszkodzony zapis instalacji.");
         foreach (var file in state.Files)
         {
             GamePath(file.Path);
@@ -208,6 +209,7 @@ internal sealed class Installer
         var game = GameInstallation.Read(root);
         release.RequireBuild(game);
         if (files.Build != release.SteamBuildId) throw new InvalidDataException($"Paczka jest opisana jako build {files.Build}, a wydanie jako {release.SteamBuildId}.");
+        if (files.Revision != release.Revision) throw new InvalidDataException($"Paczka jest opisana jako wydanie {files.Revision}, a strona podaje wydanie {release.Revision}.");
         RequireReady(release.SteamBuildId);
         if (State() is null && Package.IsInstalled(game, files))
         {
@@ -218,10 +220,10 @@ internal sealed class Installer
         if (HasPending) throw new InvalidOperationException("Najpierw cofnij przerwaną operację przyciskiem przywracania.");
         RequireReady(release.SteamBuildId);
         var previous = State();
-        if (previous is not null && Release.Date(release.Version) < Release.Date(previous.Version))
+        if (previous is not null && release.CompareTo(previous) < 0)
             throw new InvalidOperationException("Serwer udostępnia starsze wydanie. Zainstalowana wersja pozostaje bez zmian.");
-        if (previous is not null && release.Version == previous.Version && !release.Sha256.Equals(previous.PackageSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Zawartość paczki zmieniła się bez zmiany daty wydania. Poczekaj na nowe wydanie.");
+        if (previous is not null && release.CompareTo(previous) == 0 && !release.Sha256.Equals(previous.PackageSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Zawartość paczki zmieniła się bez zmiany daty i numeru wydania. Poczekaj na nowe wydanie.");
         var changes = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
         var newFiles = new List<InstalledFile>();
         var originals = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -288,7 +290,7 @@ internal sealed class Installer
             else log("Wykryto luźny L10NString.dat ze starej metody. Po tym patchu daje „???” w języku angielskim.");
         }
         foreach (var (backup, bytes) in originals) AtomicWrite(SafeUnder(storage, backup), bytes);
-        var next = new InstallState(root, release.Version, release.SteamBuildId, release.Sha256, newFiles, pak);
+        var next = new InstallState(root, release.Version, release.SteamBuildId, release.Sha256, newFiles, pak, release.Revision);
         Apply(changes, next, previous, release.SteamBuildId);
         log("Spolszczenie zainstalowane. Uruchom grę i w ustawieniach wybierz język Polski.");
     }

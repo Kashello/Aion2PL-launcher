@@ -13,13 +13,25 @@ internal record Release(
     [property: JsonPropertyName("steam_buildid")] string SteamBuildId,
     [property: JsonPropertyName("download_url")] string DownloadUrl,
     string Sha256,
-    [property: JsonPropertyName("size_bytes")] long SizeBytes)
+    [property: JsonPropertyName("size_bytes")] long SizeBytes,
+    // Release number within the day (0.8.2+): a corrected package published the same day gets a higher one.
+    // Missing means 1, so older servers and packages keep working; Version itself stays a plain date.
+    [property: JsonPropertyName("revision")] int Revision = 1)
 {
+    internal const int MaxRevision = 99;
     internal static DateOnly Date(string value) => DateOnly.ParseExact(value, "dd.MM.yyyy", CultureInfo.InvariantCulture);
-    internal bool IsNewerThan(string installed) => Date(Version) > Date(installed);
+    /// <summary>Orders releases by date, then by the release number of that day.</summary>
+    internal static int Compare(string version, int revision, string otherVersion, int otherRevision) =>
+        (Date(version), revision).CompareTo((Date(otherVersion), otherRevision));
+    internal static string Label(string version, int revision) => revision > 1 ? $"{version} · wydanie {revision}" : version;
+    internal string Label() => Label(Version, Revision);
+    internal int CompareTo(InstallState installed) => Compare(Version, Revision, installed.Version, installed.Revision);
+    internal bool IsNewerThan(string installed, int installedRevision = 1) => Compare(Version, Revision, installed, installedRevision) > 0;
+    internal bool IsNewerThan(InstallState installed) => CompareTo(installed) > 0;
     internal void Validate()
     {
         if (Product != "aion2pl" || !DateOnly.TryParseExact(Version, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
+            Revision < 1 || Revision > MaxRevision ||
             SteamBuildId is null || !Regex.IsMatch(SteamBuildId, @"^\d+$") || Sha256 is null || !Regex.IsMatch(Sha256, @"\A[0-9a-fA-F]{64}\z") ||
             SizeBytes <= 0 || SizeBytes > UpdateClient.MaxDownload)
             throw new InvalidDataException("Serwer zwrócił nieprawidłowe informacje o wydaniu.");
@@ -99,7 +111,7 @@ internal sealed class UpdateClient : IDisposable
         }
         var release = JsonSerializer.Deserialize<Release>(content, Json) ?? throw new InvalidDataException("Brak informacji o wydaniu.");
         release.Validate();
-        log($"Dostępne wydanie {release.Version}, Steam build {release.SteamBuildId}.");
+        log($"Dostępne wydanie {release.Label()}, Steam build {release.SteamBuildId}.");
         return cached = new(release, "Wydanie dostępne.");
     }
     static async Task<byte[]> ReadLimited(HttpContent content, int limit, CancellationToken ct)
@@ -170,11 +182,11 @@ internal sealed class UpdateClient : IDisposable
         catch (LauncherTooOldException) { throw; }
         catch (InvalidDataException) { File.Delete(zip); throw; }
     }
-    internal Task DownloadLauncher(LauncherRelease release, string destination, Action<string> log, CancellationToken ct)
+    internal Task DownloadLauncher(LauncherRelease release, string destination, Action<string> log, CancellationToken ct, IProgress<int>? progress = null)
     {
         release.Validate();
         var download = new Release("aion2pl", "01.01.2000", "1", release.DownloadUrl, release.Sha256, release.SizeBytes);
-        return Download(download, destination, message => log(message.Replace("paczkę spolszczenia", "nową wersję launchera").Replace("Paczka pobrana", "Nowa wersja launchera pobrana")), null, ct, true);
+        return Download(download, destination, message => log(message.Replace("paczkę spolszczenia", "nową wersję launchera").Replace("Paczka pobrana", "Nowa wersja launchera pobrana")), progress, ct, true);
     }
     internal async Task<LauncherRelease?> LatestLauncher(CancellationToken ct)
     {
@@ -208,6 +220,7 @@ internal sealed class PackageFiles : Dictionary<string, byte[]>
     internal PackageFiles() : base(StringComparer.OrdinalIgnoreCase) { }
     internal string Build { get; set; } = "";
     internal string? Version { get; set; }
+    internal int Revision { get; set; } = 1;
     internal Dictionary<string, string> Originals { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -314,6 +327,12 @@ internal static class Package
             {
                 files.Version = version.GetString();
                 Release.Date(files.Version!);
+            }
+            if (rootElement.TryGetProperty("revision", out var revision))
+            {
+                if (revision.ValueKind != JsonValueKind.Number || !revision.TryGetInt32(out var number) || number < 1 || number > Release.MaxRevision)
+                    throw new InvalidDataException("Nieprawidłowy numer wydania w opisie paczki.");
+                files.Revision = number;
             }
             files.Build = rootElement.GetProperty("steam_buildid").GetString() ?? "";
             if (!Regex.IsMatch(files.Build, @"^\d+$")) throw new InvalidDataException("Nieprawidłowy build w opisie paczki.");

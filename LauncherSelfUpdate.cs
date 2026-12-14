@@ -29,7 +29,7 @@ internal record LauncherRelease(string Version, [property: JsonPropertyName("dow
 
 internal static class LauncherSelfUpdate
 {
-    internal static async Task<bool> Prepare(LauncherRelease release, UpdateClient client, Action<string> log, CancellationToken ct)
+    internal static async Task<bool> Prepare(LauncherRelease release, UpdateClient client, Action<string> log, CancellationToken ct, IProgress<int>? progress = null)
     {
         if (!release.IsNewer()) return false;
         var current = Environment.ProcessPath ?? throw new InvalidOperationException("Nie można ustalić ścieżki launchera.");
@@ -39,7 +39,7 @@ internal static class LauncherSelfUpdate
         Directory.CreateDirectory(dir);
         var staged = Path.Combine(dir, "new.exe");
         var helper = Path.Combine(dir, "helper.exe");
-        await client.DownloadLauncher(release, staged, log, ct);
+        await client.DownloadLauncher(release, staged, log, ct, progress);
         using (var f = File.OpenRead(staged))
             if (f.ReadByte() != 'M' || f.ReadByte() != 'Z') throw new InvalidDataException("Aktualizacja launchera nie jest plikiem Windows EXE.");
         File.Copy(current, helper);
@@ -93,4 +93,36 @@ internal static class LauncherSelfUpdate
 internal static class LauncherVersion
 {
     internal static string Text { get; } = (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0)).ToString(3);
+}
+
+/// <summary>Small window the update helper shows while it waits for the old launcher to exit, swaps the EXE and starts
+/// the new version, so the launcher does not seem to vanish during its own update.</summary>
+internal sealed class LauncherUpdateWindow : Form
+{
+    internal LauncherUpdateWindow()
+    {
+        Text = "Aion2PL — aktualizacja launchera";
+        using var iconStream = typeof(Program).Assembly.GetManifestResourceStream("aion2pl.ico")!;
+        using var loadedIcon = new Icon(iconStream);
+        Icon = (Icon)loadedIcon.Clone();
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        ControlBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        TopMost = true;
+        ClientSize = new Size(460, 150);
+        BackColor = ColorTranslator.FromHtml("#0a0a16");
+        ForeColor = Color.White;
+        Font = AppFonts.Ui(10.5f);
+        Controls.Add(new Label
+        {
+            Text = "Aktualizacja launchera trwa...\nZa chwilę uruchomi się nowa wersja. Nie zamykaj tego okna.",
+            Location = new Point(22, 20), Size = new Size(416, 60), ForeColor = ColorTranslator.FromHtml("#c4b5fd")
+        });
+        Controls.Add(new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Location = new Point(22, 96), Size = new Size(416, 22) });
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { Icon?.Dispose(); Font.Dispose(); }
+        base.Dispose(disposing);
+    }
 }
