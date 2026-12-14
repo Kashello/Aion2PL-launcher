@@ -8,6 +8,11 @@ namespace Aion2PL;
 
 internal static class UpdateTests
 {
+    sealed class PercentRecorder : IProgress<int>
+    {
+        internal readonly List<int> Values = [];
+        public void Report(int value) => Values.Add(value);
+    }
     sealed class Fake(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         internal int Calls;
@@ -134,6 +139,17 @@ internal static class UpdateTests
             await Reject(() => { new LauncherRelease("9.1.2", "https://example.com/Aion2PL.exe", new string('a', 64), 2048).Validate(); return Task.CompletedTask; }, "Autoaktualizacja odrzuca obce repozytorium");
             await Reject(() => { new LauncherRelease("9.1.2", "https://github.com/Kashello/Aion2PL-launcher/releases/download/v9.1.2/Aion2PL.exe", "bad", 2048).Validate(); return Task.CompletedTask; }, "Autoaktualizacja wymaga poprawnej sumy SHA-256");
             var updateDir = Path.Combine(scratch, "launcher-update");
+            var payload = new byte[8 * 1024 * 1024];
+            var downloadInfo = new LauncherRelease("9.1.2", githubRelease.assets[0].browser_download_url,
+                Convert.ToHexString(SHA256.HashData(payload)), payload.Length);
+            var recorder = new PercentRecorder();
+            using (var downloadClient = new UpdateClient(new Fake(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) })))
+            {
+                Task.Run(() => downloadClient.DownloadLauncher(downloadInfo, Path.Combine(scratch, "progress.bin"),
+                    _ => { }, CancellationToken.None, recorder)).GetAwaiter().GetResult();
+                Check(recorder.Values.SequenceEqual(Enumerable.Range(0, 101)),
+                    "Aktualizacja launchera zgłasza każdy procent tylko raz mimo wielu odczytów.");
+            }
             Directory.CreateDirectory(updateDir);
             var oldExe = Path.Combine(updateDir, "Aion2PL.exe");
             var newExe = Path.Combine(updateDir, "new.exe");

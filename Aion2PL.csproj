@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>Aion2PL</AssemblyName>
-    <Version>0.8.3</Version>
+    <Version>0.8.4</Version>
     <ApplicationIcon>Assets/aion2pl.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>

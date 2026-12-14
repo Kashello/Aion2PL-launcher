@@ -36,7 +36,7 @@ internal sealed partial class LauncherWindow
         Log(installation is null ? "Wskaż folder gry." : $"Wykryto AION 2, Steam build {installation.Build}.");
         if (checkNetwork)
         {
-            Shown += async (_, _) => { await CheckUpdates(); updateTimer.Start(); };
+            Shown += async (_, _) => { await CheckUpdates(); if (!IsDisposed) updateTimer.Start(); };
             updateTimer.Tick += async (_, _) => { if (!busy) await CheckUpdates(); };
         }
         else { serverMessage = "Podgląd wyglądu — bez sprawdzania sieci."; RenderStatus(); }
@@ -204,8 +204,23 @@ internal sealed partial class LauncherWindow
         {
             launcherUpdate = heading + "\nPobieranie: 0%";
             RenderStatus();
-            var progress = new Progress<int>(value => { launcherUpdate = $"{heading}\nPobieranie: {value}%"; if (!IsDisposed) RenderStatus(); });
-            if (!await LauncherSelfUpdate.Prepare(latest, client, Log, lifetime.Token, progress)) return false;
+            // RenderStatus reads and hashes installed files. Only repaint the label during download.
+            bool downloading = true;
+            var progress = new Progress<int>(value =>
+            {
+                if (!downloading || IsDisposed || Disposing) return;
+                launcherUpdate = heading + (value == 100
+                    ? "\nSprawdzam pobrany plik i przygotowuję restart…"
+                    : $"\nPobieranie: {value}%");
+                status.Text = launcherUpdate;
+            });
+            var token = lifetime.Token;
+            try
+            {
+                if (!await Task.Run(() => LauncherSelfUpdate.Prepare(latest, client, Log, token, progress), token))
+                    return false;
+            }
+            finally { downloading = false; }
             launcherUpdate = heading + "\nNowa wersja pobrana — za chwilę uruchomi się ponownie.";
             RenderStatus();
             await Task.Delay(1200);
@@ -249,7 +264,7 @@ internal sealed partial class LauncherWindow
         }
         catch (LauncherTooOldException e) { noPublishedRelease = false; release = null; serverMessage = "Dostępna paczka wymaga nowszego launchera.\nKliknij „Sprawdź launcher”."; Log(e.Message); }
         catch (Exception e) when (Expected(e)) { release = null; noPublishedRelease = false; serverMessage = "Nie udało się sprawdzić aktualizacji. Spróbuj później.\nZainstalowane pliki pozostają bez zmian."; Log(e is OperationCanceledException ? "Przekroczono czas połączenia z serwerem." : e.Message); }
-        finally { busy = false; RenderStatus(); }
+        finally { busy = false; if (!IsDisposed) RenderStatus(); }
     }
     async Task InstallUpdate()
     {

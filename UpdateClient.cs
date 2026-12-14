@@ -147,6 +147,7 @@ internal sealed class UpdateClient : IDisposable
                 created = true;
                 var buffer = new byte[64 * 1024];
                 long total = 0;
+                int lastPercent = -1;
                 int count;
                 while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
                 {
@@ -154,7 +155,12 @@ internal sealed class UpdateClient : IDisposable
                     if (total > release.SizeBytes) throw new InvalidDataException("Pobrano więcej danych niż oczekiwano.");
                     await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
                     sha.AppendData(buffer, 0, count);
-                    progress?.Report((int)(total * 100 / release.SizeBytes));
+                    int percent = (int)(total * 100 / release.SizeBytes);
+                    if (percent != lastPercent)
+                    {
+                        lastPercent = percent;
+                        progress?.Report(percent);
+                    }
                 }
                 log("Sprawdzam rozmiar i sumę SHA-256...");
                 if (total != release.SizeBytes || !Convert.ToHexString(sha.GetHashAndReset()).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
